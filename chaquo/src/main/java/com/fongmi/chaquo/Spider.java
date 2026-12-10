@@ -2,6 +2,8 @@ package com.fongmi.chaquo;
 
 import android.content.Context;
 
+import java.io.File;
+
 import com.chaquo.python.PyObject;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.UriUtil;
@@ -9,6 +11,7 @@ import com.github.catvod.utils.Util;
 import com.google.gson.Gson;
 
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,12 +91,16 @@ public class Spider extends com.github.catvod.crawler.Spider {
     @Override
     public Object[] proxy(Map<String, String> params) throws Exception {
         List<PyObject> list = app.callAttr("localProxy", obj, gson.toJson(params)).asList();
-        boolean base64 = list.size() > 4 && list.get(4).toInt() == 1;
+        // Python 端返回不足 3 项时直接放弃，避免下标越界把播放线程打崩。
+        if (list == null || list.size() < 3) return null;
+        boolean base64 = list.size() > 4 && list.get(4) != null && list.get(4).toInt() == 1;
         boolean header = list.size() > 3 && list.get(3) != null;
         Object[] result = new Object[4];
-        result[0] = list.get(0).toInt();
-        result[1] = list.get(1).toString();
+        result[0] = toIntSafe(list.get(0), 200);
+        result[1] = list.get(1) != null ? list.get(1).toString() : "application/octet-stream";
         result[2] = getStream(list.get(2), base64);
+        // 没有流就别返回半成品数组，交给上层按"无响应"处理。
+        if (result[2] == null) return null;
         result[3] = header ? getHeader(list.get(3)) : null;
         return result;
     }
@@ -123,15 +130,53 @@ public class Spider extends com.github.catvod.crawler.Spider {
 
     private ByteArrayInputStream getStream(PyObject o, boolean base64) {
         if (o == null) return null;
-        if (o.type().toString().contains("bytes")) return new ByteArrayInputStream(o.toJava(byte[].class));
-        String content = o.toString();
-        if (base64 && content.contains("base64,")) content = content.split("base64,")[1];
-        return new ByteArrayInputStream(base64 ? Util.decode(content) : content.getBytes());
+        try {
+            if (o.type().toString().contains("bytes")) return new ByteArrayInputStream(o.toJava(byte[].class));
+            String content = o.toString();
+            if (base64 && content.contains("base64,")) content = content.split("base64,", 2)[1];
+            byte[] bytes = base64 ? Util.decode(content) : content.getBytes(StandardCharsets.UTF_8);
+            return new ByteArrayInputStream(bytes);
+        } catch (Exception e) {
+            // 解码/类型转换失败就放弃这一路，不把异常抛到播放线程。
+            return null;
+        }
     }
 
+    private static int toIntSafe(PyObject o, int def) {
+        try {
+            return o != null ? o.toInt() : def;
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private static final long DEPENDENCE_CACHE_TTL = 6L * 60L * 60L * 1000L;
+
     private void download(String name) {
-        String path = Path.py(name).getAbsolutePath();
-        String url = UriUtil.resolve(api, name);
-        app.callAttr("download", path, url);
+        File cache = Path.py(name + ".py");
+        boolean fresh = cache.exists() && cache.length() > 0
+                && System.currentTimeMillis() - cache.lastModified() < DEPENDENCE_CACHE_TTL;
+        if (fresh) return;
+        File tmp = Path.py(name + ".py.tmp");
+        try {
+            app.callAttr("download", tmp.getAbsolutePath(), UriUtil.resolve(api, name + ".py"));
+            if (tmp.exists() && tmp.length() > 0) {
+                if (cache.exists() && !cache.delete()) {
+                    android.util.Log.w("python-spider", "delete cache failed: " + name);
+                    return;
+                }
+                if (!tmp.renameTo(cache)) {
+                    // 改名失败也不能让站点整体不可用：保留旧文件继续跑。
+                    android.util.Log.w("python-spider", "rename failed: " + name);
+                }
+            } else if (!cache.exists()) {
+                throw new IllegalStateException("empty dependence script: " + name);
+            }
+        } catch (RuntimeException e) {
+            // 依赖下载失败时优先沿用旧缓存，避免整站直接报废。
+            if (!cache.exists()) throw e;
+        } finally {
+            if (tmp.exists()) tmp.delete();
+        }
     }
 }
