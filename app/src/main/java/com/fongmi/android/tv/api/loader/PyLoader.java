@@ -60,12 +60,13 @@ public class PyLoader {
         // Many live Python spiders treat ext as an option object and call .get().
         // TV-style configs commonly express an empty extension as [], which would
         // otherwise deserialize to a list and crash those spiders during init.
-        return "[]".equals(value) ? "{}" : ext;
+        return "[]".equals(value) ? "{}" : value;
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {
         if (recent == null) return null;
         Spider spider = spiders.get(recent);
-        return spider != null ? spider.proxy(params) : null;
+        if (spider == null || spider instanceof SpiderNull) return null;
+        return spider.proxy(params);
     }
 }
