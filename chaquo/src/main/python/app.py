@@ -1,5 +1,6 @@
 import os
 import requests
+from urllib.parse import urljoin
 from importlib.machinery import SourceFileLoader
 import json
 
@@ -12,11 +13,34 @@ def spider(cache, api, file_name=None):
     return SourceFileLoader(name, path).load_module().Spider()
 
 
+MAX_REDIRECT = 5
+DOWNLOAD_TIMEOUT = 10
+
+
 def download(path, api):
     if api.startswith('http'):
-        writeFile(path, redirect(api).content)
+        rsp = redirect(api, 0)
+        # 404/500 页面不是脚本，写进缓存会让这个站点永久报错。
+        if rsp.status_code >= 400:
+            raise ValueError('bad status %s: %s' % (rsp.status_code, api))
+        writeFile(path, normalize(rsp.content))
     else:
         writeFile(path, str.encode(api))
+
+
+def normalize(content):
+    # 少数源站脚本是 GBK 编码，按 utf-8 编译会直接语法错误，这里统一转成 utf-8。
+    try:
+        content.decode('utf-8')
+        return content
+    except UnicodeDecodeError:
+        pass
+    for encoding in ('gbk', 'gb18030'):
+        try:
+            return content.decode(encoding).encode('utf-8')
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return content
 
 
 def writeFile(path, content):
@@ -24,12 +48,14 @@ def writeFile(path, content):
         f.write(content)
 
 
-def redirect(url):
-    rsp = requests.get(url, allow_redirects=False, verify=False)
-    if 'Location' in rsp.headers:
-        return redirect(rsp.headers['Location'])
-    else:
-        return rsp
+def redirect(url, depth=0):
+    if depth > MAX_REDIRECT:
+        raise ValueError('too many redirects: ' + url)
+    rsp = requests.get(url, allow_redirects=False, verify=False, timeout=DOWNLOAD_TIMEOUT)
+    location = rsp.headers.get('Location')
+    if location:
+        return redirect(urljoin(url, location), depth + 1)
+    return rsp
 
 
 def str2json(content):
