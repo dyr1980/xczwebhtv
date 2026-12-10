@@ -5,3 +5,8 @@ requests
 cachetools
 pycryptodome
 beautifulsoup4
+cloudscraper
+websocket-client
+rsa
+jsonpath-ng
+pywasm==1.2.3
