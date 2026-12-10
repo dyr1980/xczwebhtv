@@ -17,11 +17,8 @@ class Spider(metaclass=ABCMeta):
             self.extend = ''
 
     def __new__(cls, *args, **kwargs):
-        if cls._instance:
-            return cls._instance
-        else:
-            cls._instance = super().__new__(cls)
-            return cls._instance
+        # 每个站点单独一个实例。原来按类缓存的单例会让同一份脚本被多个站点复用时共享 cookie/config。
+        return super().__new__(cls)
 
     @abstractmethod
     def init(self, extend=""):
@@ -94,12 +91,24 @@ class Spider(metaclass=ABCMeta):
 
     def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=False, allow_redirects = True):
         rsp = requests.get(url, params=params, cookies=cookies, headers=headers, timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
-        rsp.encoding = 'utf-8'
-        return rsp
+        return self.decode(rsp, stream)
 
     def post(self, url, params=None, data=None, json=None, cookies=None, headers=None, timeout=5, verify=True, stream=False, allow_redirects = True):
+        import json as _json  # 避免参数名遮蔽模块名，方法体内如需模块 json 请用 _json
         rsp = requests.post(url, params=params, data=data, json=json, cookies=cookies, headers=headers, timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
-        rsp.encoding = 'utf-8'
+        return self.decode(rsp, stream)
+
+    def decode(self, rsp, stream=False):
+        # 原来硬编码 utf-8，GBK/GB2312 站点会把整页中文显示成乱码。
+        try:
+            enc = requests.utils.get_encoding_from_headers(rsp.headers)
+            # requests 对没有 charset 的 text/html 会给 ISO-8859-1，这是假的，必须重新嗅探。
+            if enc and enc.lower() in ('iso-8859-1', 'ascii'):
+                enc = None
+            # stream=True 时不能嗅探（apparent_encoding 会读整个 body），直接用头/utf-8。
+            rsp.encoding = enc or ('utf-8' if stream else rsp.apparent_encoding or 'utf-8')
+        except Exception:
+            rsp.encoding = 'utf-8'
         return rsp
 
     def html(self, content):
@@ -136,6 +145,8 @@ class Spider(metaclass=ABCMeta):
             return None
 
     def setCache(self, key, value):
+        if value is None:
+            return 'failed'
         if type(value) in [int, float]:
             value = str(value)
         if len(value) > 0:
