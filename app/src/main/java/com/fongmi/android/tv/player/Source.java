@@ -71,6 +71,7 @@ public class Source {
     public void parse(Vod vod) throws Exception {
         try (ExecutorService executor = Executors.newCachedThreadPool()) {
             for (Flag flag : vod.getFlags()) {
+                List<Episode> before = new ArrayList<>(flag.getEpisodes());
                 List<Callable<List<Episode>>> items = new ArrayList<>();
                 Iterator<Episode> iterator = flag.getEpisodes().iterator();
                 while (iterator.hasNext()) addCallable(iterator, items);
@@ -78,8 +79,13 @@ public class Source {
                     try {
                         flag.getEpisodes().addAll(future.get());
                     } catch (CancellationException ignored) {
+                    } catch (Throwable e) {
+                        // 单个磁力/种子解析失败不应连带整页详情失败，其余线路照常可用。
+                        SpiderDebug.log("parse", "episode parse fail error=%s", e.getMessage());
                     }
                 }
+                // 解析全部失败时选集会被清空，把原始条目放回去，至少列表不空、用户能看到内容。
+                if (flag.getEpisodes().isEmpty() && !before.isEmpty()) flag.getEpisodes().addAll(before);
             }
         }
     }
