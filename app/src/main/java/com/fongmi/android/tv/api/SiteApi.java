@@ -110,6 +110,17 @@ public class SiteApi {
         }
     }
 
+    // 磁力/种子站点在详情阶段解析种子；一旦解析失败，异常会顺着 detailContent 抛到界面，
+    // 整个站点详情都打不开（表现为“无法播放”）。这里兜住，选集保持原样，播放时再试。
+    private static void safeParse(Vod vod) {
+        try {
+            Source.get().parse(vod.setFlags());
+        } catch (Throwable e) {
+            SpiderDebug.log("detail", "parse soft fail error=%s", e.getMessage());
+            SpiderDebug.log("detail", e);
+        }
+    }
+
     @NonNull
     public static Result detailContent(@NonNull String key, @NonNull String id) throws Exception {
         SpiderDebug.log("detail", "key=%s,id=%s", key, id);
@@ -122,13 +133,13 @@ public class SiteApi {
             vod.setPlayUrl(id);
             vod.setPlayFrom(ResUtil.getString(R.string.push));
             vod.setPic(ResUtil.getString(R.string.push_image));
-            Source.get().parse(vod.setFlags());
+            safeParse(vod);
             return Result.vod(vod);
         } else if (isSpider(site)) {
             String detailContent = site.recent().spider().detailContent(Arrays.asList(id));
             SpiderDebug.log("detail", detailContent);
             Result result = Result.fromJson(detailContent);
-            Source.get().parse(result.getVod().setFlags());
+            safeParse(result.getVod());
             return result;
         } else {
             ArrayMap<String, String> params = new ArrayMap<>();
@@ -137,7 +148,7 @@ public class SiteApi {
             String detailContent = call(site, params);
             SpiderDebug.log("detail", detailContent);
             Result result = Result.fromType(site.getType(), detailContent);
-            Source.get().parse(result.getVod().setFlags());
+            safeParse(result.getVod());
             return result;
         }
     }
