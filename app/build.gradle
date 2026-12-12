@@ -35,7 +35,9 @@ android {
     ndkVersion "29.0.14206865"
 
     defaultConfig {
-        applicationId "com.fongmi.android.tv"
+        // 与 fish2018webhtv 并存：两边 applicationId 原来都是 com.fongmi.android.tv，
+        // 装同一个设备上会互相覆盖。这里给 xczwebhtv 单独的包名，两个 APK 可同时安装。
+        applicationId "com.dyr1980.xczwebhtv"
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
         versionCode 292
